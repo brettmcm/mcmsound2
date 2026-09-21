@@ -54,28 +54,16 @@
         "source": "https://player.vimeo.com/progressive_redirect/playback/1200930849/rendition/1080p/file.mp4%20%281080p%29.mp4?loc=external&log_user=0&signature=d572a761ea0e743197481f909c011ed4b77d34a3be8afa496fd912f9344293e8"
     },
     {
-        "slug": "lovedeath",
-        "name": "Love & Death Documentary Featurette",
-        "cover": "love-death.jpg",
-        "source": "https://player.vimeo.com/progressive_redirect/playback/853201850/rendition/1080p/file.mp4?loc=external&signature=8fc75fc63904a4afe5dabe705c6606d536fe70933d008218187e9925203823e0"
-    },
-    {
         "slug": "babyshark",
         "name": "Baby Shark's Big Movie Trailer",
         "cover": "babyshark.jpg",
         "source": "https://player.vimeo.com/progressive_redirect/playback/924718310/rendition/1080p/file.mp4?loc=external&log_user=0&signature=18ad02ae80dd5c2033a787f24a85b7125bbe689aebd46415709a248f523a9f1c"
     },
     {
-        "slug": "froms4",
-        "name": "FROM Season 4 Tease",
-        "cover": "froms4.jpg",
-        "source": "https://player.vimeo.com/progressive_redirect/playback/1200930850/rendition/1080p/file.mp4%20%281080p%29.mp4?loc=external&log_user=0&signature=455af5a969029f0e0ec3b45bedfc67852f6bb4dd39062ef97bd61951ec02ac53"
-    },
-    {
-        "slug": "froms3",
-        "name": "FROM Season 3 Tease",
-        "cover": "from.jpg",
-        "source": "https://player.vimeo.com/progressive_redirect/playback/1012518687/rendition/1080p/file.mp4?loc=external&log_user=0&signature=c0659c8be389ca399faa47e26ca9b1f467a18eea7ff962872923d75024e62f73"
+        "slug": "lovedeath",
+        "name": "Love & Death Documentary Featurette",
+        "cover": "love-death.jpg",
+        "source": "https://player.vimeo.com/progressive_redirect/playback/853201850/rendition/1080p/file.mp4?loc=external&signature=8fc75fc63904a4afe5dabe705c6606d536fe70933d008218187e9925203823e0"
     },
     {
         "slug": "nickimage",
@@ -84,10 +72,22 @@
         "source": "https://player.vimeo.com/progressive_redirect/playback/850234432/rendition/1080p/file.mp4?loc=external&log_user=0&signature=40856da0b5af446eac0d31fa148114050d005b42aac875a06461f061949ff9a6"
     },
     {
+        "slug": "froms3",
+        "name": "FROM Season 3 Tease",
+        "cover": "from.jpg",
+        "source": "https://player.vimeo.com/progressive_redirect/playback/1012518687/rendition/1080p/file.mp4?loc=external&log_user=0&signature=c0659c8be389ca399faa47e26ca9b1f467a18eea7ff962872923d75024e62f73"
+    },
+    {
         "slug": "epixmovies",
         "name": "Epix Movies Promo",
         "cover": "epix-movies.jpg",
         "source": "https://player.vimeo.com/progressive_redirect/playback/457034946/rendition/1080p/file.mp4?loc=external&log_user=0&signature=e4cf4db673ea5d33351cfb8aef5c7030293f5e0c696c1a9b86c7cc2d0394ec8c"
+    },
+    {
+        "slug": "froms4",
+        "name": "FROM Season 4 Tease",
+        "cover": "froms4.jpg",
+        "source": "https://player.vimeo.com/progressive_redirect/playback/1200930850/rendition/1080p/file.mp4%20%281080p%29.mp4?loc=external&log_user=0&signature=455af5a969029f0e0ec3b45bedfc67852f6bb4dd39062ef97bd61951ec02ac53"
     },
     {
         "slug": "ted",
