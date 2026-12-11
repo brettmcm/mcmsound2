@@ -198,16 +198,16 @@
         "source": "https://player.vimeo.com/progressive_redirect/playback/433823816/rendition/1080p/file.mp4?loc=external&log_user=0&signature=26fe2045ca33820f422e54a0142778b9d84324a2cc0c0c07aa8110a22dd288b9"
     },
     {
-        "slug": "domina",
-        "name": "Domina Promo",
-        "cover": "domina.jpg",
-        "source": "https://player.vimeo.com/progressive_redirect/playback/850234297/rendition/1080p/file.mp4?loc=external&log_user=0&signature=78f4ff05b34a1f537f29146c79674d8536d9e99178a0ad73b4d3f680e59a02a1"
-    },
-    {
         "slug": "startrek",
         "name": "Star Trek Prodigy Promo",
         "cover": "startrek.jpg",
         "source": "https://player.vimeo.com/progressive_redirect/playback/850234526/rendition/1080p/file.mp4?loc=external&log_user=0&signature=83338f452db1738ae6900c47bcd7260c5007af80ff80b00c931c196ee4a80b38"
+    },
+    {
+        "slug": "domina",
+        "name": "Domina Promo",
+        "cover": "domina.jpg",
+        "source": "https://player.vimeo.com/progressive_redirect/playback/850234297/rendition/1080p/file.mp4?loc=external&log_user=0&signature=78f4ff05b34a1f537f29146c79674d8536d9e99178a0ad73b4d3f680e59a02a1"
     },
     {
         "slug": "rugrats",
