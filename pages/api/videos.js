@@ -1,74 +1,41 @@
-// Dev-only API route for the /edit video editor.
-// GET  -> returns the current data/videos.json (read fresh from disk)
-// POST -> overwrites data/videos.json with the posted array
-//
-// Guarded so it does nothing in a production build (`next start`); it only
-// works while running `npm run dev`, so this can never become a live editing
-// hole on the deployed site.
+// Returns the current data/videos.json straight from the production branch on
+// GitHub, so the editor always loads the true live state (no deploy caching).
+// Reading is public info (the repo is public); only publishing needs a password.
 
-import fs from 'fs'
-import path from 'path'
+const OWNER = process.env.GITHUB_OWNER || 'brettmcm'
+const REPO = process.env.GITHUB_REPO || 'mcmsound2'
+const BRANCH = process.env.GITHUB_BRANCH || 'main'
 
-const VIDEOS_PATH = path.join(process.cwd(), 'data', 'videos.json')
-
-function isDevOnly(res) {
-  if (process.env.NODE_ENV !== 'development') {
-    res.status(403).json({
-      error: 'The video editor is only available in development. Run `npm run dev`.',
-    })
-    return false
-  }
-  return true
+async function fetchVideos(token) {
+  const url = `https://api.github.com/repos/${OWNER}/${REPO}/contents/data/videos.json?ref=${BRANCH}`
+  return fetch(url, {
+    headers: {
+      Accept: 'application/vnd.github.raw',
+      'User-Agent': 'mcmsound-editor',
+      'X-GitHub-Api-Version': '2022-11-28',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+  })
 }
 
-export default function handler(req, res) {
-  if (!isDevOnly(res)) return
+export default async function handler(req, res) {
+  const token = process.env.GITHUB_TOKEN
 
-  if (req.method === 'GET') {
-    try {
-      const raw = fs.readFileSync(VIDEOS_PATH, 'utf8')
-      return res.status(200).json(JSON.parse(raw))
-    } catch (err) {
-      return res.status(500).json({ error: `Could not read videos.json: ${err.message}` })
+  try {
+    let r = await fetchVideos(token)
+    // The repo is public, so if the token is missing/expired, read anonymously
+    // rather than failing to load the editor.
+    if (!r.ok && token && (r.status === 401 || r.status === 403)) {
+      r = await fetchVideos(null)
     }
+    if (!r.ok) {
+      const body = await r.text()
+      throw new Error(`GitHub API ${r.status}: ${body.slice(0, 120)}`)
+    }
+    const videos = JSON.parse(await r.text())
+    res.setHeader('Cache-Control', 'no-store')
+    return res.status(200).json(videos)
+  } catch (err) {
+    return res.status(500).json({ error: `Could not load videos: ${err.message}` })
   }
-
-  if (req.method === 'POST') {
-    const videos = req.body
-    if (!Array.isArray(videos)) {
-      return res.status(400).json({ error: 'Expected an array of videos.' })
-    }
-
-    // Light validation: every entry needs the four fields the site relies on,
-    // and slugs (used as route paths) must be present and unique.
-    const slugs = new Set()
-    for (const v of videos) {
-      if (!v || typeof v !== 'object') {
-        return res.status(400).json({ error: 'Each video must be an object.' })
-      }
-      for (const field of ['slug', 'name', 'cover', 'source']) {
-        if (typeof v[field] !== 'string' || v[field].trim() === '') {
-          return res.status(400).json({ error: `A video is missing "${field}".` })
-        }
-      }
-      if (slugs.has(v.slug)) {
-        return res.status(400).json({ error: `Duplicate slug "${v.slug}". Slugs must be unique.` })
-      }
-      slugs.add(v.slug)
-    }
-
-    // Keep only the known fields, in a stable order, so the file stays clean.
-    const clean = videos.map(({ slug, name, cover, source }) => ({ slug, name, cover, source }))
-
-    try {
-      // 4-space indent + trailing newline to match the existing file style.
-      fs.writeFileSync(VIDEOS_PATH, JSON.stringify(clean, null, 4) + '\n', 'utf8')
-      return res.status(200).json({ ok: true, count: clean.length })
-    } catch (err) {
-      return res.status(500).json({ error: `Could not write videos.json: ${err.message}` })
-    }
-  }
-
-  res.setHeader('Allow', 'GET, POST')
-  return res.status(405).end()
 }

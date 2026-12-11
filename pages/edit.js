@@ -1,19 +1,18 @@
-// Dev-only visual editor for the work grid.
+// Password-protected visual editor for the work grid, served on the live site.
 //
-//   npm run dev   ->   http://localhost:3000/edit
+//   https://<your-site>/edit
 //
 // Add, edit, delete and drag-to-reorder videos against a live preview that
-// uses the same grid/cover styling as the homepage, then Save (writes
-// data/videos.json) and Commit (git add/commit, optional push) when happy.
+// matches the homepage, then Publish. Publishing commits the changes to GitHub
+// (via /api/publish), which triggers a Vercel redeploy, so the site updates
+// automatically a minute or so later.
 //
-// Everything here is gated to development, and the API routes it calls refuse
-// to run in a production build, so this never ships as a live editing hole.
+// The password is checked server-side and the GitHub token never leaves the
+// server, so this page is safe to have on the public site.
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import Head from 'next/head'
 import styles from '../styles/Editor.module.css'
-
-const isDev = process.env.NODE_ENV === 'development'
 
 const EMPTY_DRAFT = { name: '', slug: '', source: '', cover: '', coverPreview: '', coverFile: null }
 
@@ -26,51 +25,128 @@ function slugify(text) {
 }
 
 export default function Edit() {
+  // ---- Auth ----
+  const [password, setPassword] = useState('')
+  const [authed, setAuthed] = useState(false)
+  const [authError, setAuthError] = useState('')
+  const [authBusy, setAuthBusy] = useState(false)
+
+  // ---- Data ----
   const [videos, setVideos] = useState(null)
   const [loadError, setLoadError] = useState('')
   const [dirty, setDirty] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [status, setStatus] = useState(null) // { kind: 'ok'|'err'|'muted', text }
+  const [status, setStatus] = useState(null) // { kind, text }
 
-  const [commitMessage, setCommitMessage] = useState('Update videos')
-  const [push, setPush] = useState(false)
+  // Covers added this session but not yet committed: filename -> dataURL
+  const [pendingCovers, setPendingCovers] = useState({})
 
-  // Modal editor state. editingIndex: number (existing) | 'new' | null
-  const [editingIndex, setEditingIndex] = useState(null)
+  // ---- Modal ----
+  const [editingIndex, setEditingIndex] = useState(null) // number | 'new' | null
   const [draft, setDraft] = useState(EMPTY_DRAFT)
   const [slugEdited, setSlugEdited] = useState(false)
 
-  const dragIndex = useRef(null)
+  // ---- Drag ----
   const [dragFrom, setDragFrom] = useState(null)
   const [dragOver, setDragOver] = useState(null)
 
-  // ---- Load current videos from disk ----
+  // Restore a password unlocked earlier this tab session.
   useEffect(() => {
-    if (!isDev) return
+    try {
+      const saved = sessionStorage.getItem('mcm-editor-pw')
+      if (saved) {
+        setPassword(saved)
+        setAuthed(true)
+      }
+    } catch {}
+  }, [])
+
+  // Load videos once authed.
+  useEffect(() => {
+    if (!authed) return
+    setVideos(null)
+    setLoadError('')
     fetch('/api/videos')
       .then(async (r) => {
         if (!r.ok) throw new Error((await r.json()).error || `HTTP ${r.status}`)
         return r.json()
       })
-      .then((data) => setVideos(data))
+      .then(setVideos)
       .catch((err) => setLoadError(err.message))
-  }, [])
+  }, [authed])
 
-  if (!isDev) {
+  const login = async (e) => {
+    e?.preventDefault()
+    setAuthBusy(true)
+    setAuthError('')
+    try {
+      const r = await fetch('/api/publish', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ verify: true, password }),
+      })
+      const data = await r.json()
+      if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`)
+      try {
+        sessionStorage.setItem('mcm-editor-pw', password)
+      } catch {}
+      setAuthed(true)
+    } catch (err) {
+      setAuthError(err.message)
+    } finally {
+      setAuthBusy(false)
+    }
+  }
+
+  const logout = () => {
+    try {
+      sessionStorage.removeItem('mcm-editor-pw')
+    } catch {}
+    setAuthed(false)
+    setPassword('')
+    setVideos(null)
+  }
+
+  // ---- Login screen ----
+  if (!authed) {
     return (
       <div className={styles.page}>
+        <Head>
+          <title>Video editor — McM Sound</title>
+          <meta name="robots" content="noindex" />
+        </Head>
         <div className={styles.prodNotice}>
-          <h2>Editor unavailable</h2>
-          <p>
-            The video editor only runs in development. Start the dev server with{' '}
-            <code>npm run dev</code> and open <code>/edit</code> locally.
-          </p>
+          <h2>Video editor</h2>
+          <form onSubmit={login}>
+            <div className={styles.field} style={{ textAlign: 'left', marginTop: '1.5em' }}>
+              <label>Password</label>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoFocus
+              />
+              {authError && <span className={styles.fieldErr}>{authError}</span>}
+            </div>
+            <button
+              type="submit"
+              className={`${styles.btn} ${styles.btnPrimary}`}
+              disabled={authBusy || !password}
+            >
+              {authBusy ? 'Checking…' : 'Unlock'}
+            </button>
+          </form>
         </div>
       </div>
     )
   }
 
   // ---- Helpers ----
+  const coverSrc = (cover) => {
+    if (pendingCovers[cover]) return pendingCovers[cover] // just-uploaded, not committed yet
+    return `/covers/${cover}`
+  }
+
   const markDirty = () => {
     setDirty(true)
     setStatus(null)
@@ -86,30 +162,23 @@ export default function Edit() {
   }
 
   // ---- Drag and drop ----
-  const onDragStart = (index) => {
-    dragIndex.current = index
-    setDragFrom(index)
-  }
+  const onDragStart = (index) => setDragFrom(index)
 
   const onDragEnterTile = (index) => {
-    const from = dragIndex.current
-    if (from === null || from === index) {
+    if (dragFrom === null || dragFrom === index) {
       setDragOver(index)
       return
     }
-    // Live reorder as you drag for real-time feedback.
     const next = [...videos]
-    const [item] = next.splice(from, 1)
+    const [item] = next.splice(dragFrom, 1)
     next.splice(index, 0, item)
     setVideos(next)
-    dragIndex.current = index
     setDragFrom(index)
     setDragOver(index)
     setDirty(true)
   }
 
   const onDragEnd = () => {
-    dragIndex.current = null
     setDragFrom(null)
     setDragOver(null)
   }
@@ -122,8 +191,7 @@ export default function Edit() {
   }
 
   const openEdit = (index) => {
-    const v = videos[index]
-    setDraft({ ...v, coverPreview: '', coverFile: null })
+    setDraft({ ...videos[index], coverPreview: '', coverFile: null })
     setSlugEdited(true)
     setEditingIndex(index)
   }
@@ -134,69 +202,47 @@ export default function Edit() {
   }
 
   const onNameChange = (name) => {
-    setDraft((d) => ({
-      ...d,
-      name,
-      slug: slugEdited ? d.slug : slugify(name),
-    }))
+    setDraft((d) => ({ ...d, name, slug: slugEdited ? d.slug : slugify(name) }))
   }
 
   const onCoverFile = (file) => {
     if (!file) return
     const reader = new FileReader()
-    reader.onload = () => {
+    reader.onload = () =>
       setDraft((d) => ({
         ...d,
         coverFile: file,
         coverPreview: reader.result,
         cover: file.name.replace(/[^a-zA-Z0-9._-]/g, '-'),
       }))
-    }
     reader.readAsDataURL(file)
   }
 
-  const duplicateSlug = () => {
-    if (!draft.slug) return false
-    return videos.some((v, i) => v.slug === draft.slug && i !== editingIndex)
-  }
+  const duplicateSlug = () =>
+    draft.slug && videos.some((v, i) => v.slug === draft.slug && i !== editingIndex)
 
   const draftErrors = () => {
-    const errs = {}
-    if (!draft.name.trim()) errs.name = 'Name is required.'
-    if (!draft.slug.trim()) errs.slug = 'Slug is required.'
-    else if (duplicateSlug()) errs.slug = 'That slug is already used.'
-    if (!draft.source.trim()) errs.source = 'Video source URL is required.'
-    if (!draft.cover.trim() && !draft.coverFile) errs.cover = 'A cover image is required.'
-    return errs
+    const e = {}
+    if (!draft.name.trim()) e.name = 'Name is required.'
+    if (!draft.slug.trim()) e.slug = 'Slug is required.'
+    else if (duplicateSlug()) e.slug = 'That slug is already used.'
+    if (!draft.source.trim()) e.source = 'Video source URL is required.'
+    if (!draft.cover.trim() && !draft.coverFile) e.cover = 'A cover image is required.'
+    return e
   }
 
-  const saveDraft = async () => {
+  const saveDraft = () => {
     const errs = draftErrors()
     if (Object.keys(errs).length) {
       setDraft((d) => ({ ...d, _errors: errs }))
       return
     }
 
-    let coverName = draft.cover.trim()
-    try {
-      setBusy(true)
-      if (draft.coverFile) {
-        setStatus({ kind: 'muted', text: 'Uploading cover…' })
-        const r = await fetch('/api/upload-cover', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ filename: coverName, dataUrl: draft.coverPreview }),
-        })
-        const data = await r.json()
-        if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`)
-        coverName = data.filename
-      }
-    } catch (err) {
-      setBusy(false)
-      setStatus({ kind: 'err', text: `Cover upload failed: ${err.message}` })
-      return
+    const coverName = draft.cover.trim()
+    // Stash a freshly chosen image to upload at publish time.
+    if (draft.coverFile && draft.coverPreview) {
+      setPendingCovers((p) => ({ ...p, [coverName]: draft.coverPreview }))
     }
-    setBusy(false)
 
     const entry = {
       slug: draft.slug.trim(),
@@ -205,91 +251,60 @@ export default function Edit() {
       source: draft.source.trim(),
     }
 
-    if (editingIndex === 'new') {
-      setVideos((vs) => [...vs, entry])
-    } else {
-      setVideos((vs) => vs.map((v, i) => (i === editingIndex ? entry : v)))
-    }
+    if (editingIndex === 'new') setVideos((vs) => [...vs, entry])
+    else setVideos((vs) => vs.map((v, i) => (i === editingIndex ? entry : v)))
+
     markDirty()
     closeModal()
   }
 
   const deleteVideo = (index) => {
-    const v = videos[index]
-    if (!window.confirm(`Remove "${v.name}" from the grid?`)) return
+    if (!window.confirm(`Remove "${videos[index].name}" from the grid?`)) return
     setVideos((vs) => vs.filter((_, i) => i !== index))
     markDirty()
   }
 
-  // ---- Save / commit ----
-  const save = async () => {
+  // ---- Publish ----
+  const publish = async () => {
     setBusy(true)
-    setStatus({ kind: 'muted', text: 'Saving…' })
-    try {
-      const r = await fetch('/api/videos', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(videos),
-      })
-      const data = await r.json()
-      if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`)
-      setDirty(false)
-      setStatus({ kind: 'ok', text: `Saved ${data.count} videos to data/videos.json.` })
-      return true
-    } catch (err) {
-      setStatus({ kind: 'err', text: `Save failed: ${err.message}` })
-      return false
-    } finally {
-      setBusy(false)
-    }
-  }
+    setStatus({ kind: 'muted', text: 'Publishing…' })
 
-  const commit = async () => {
-    setBusy(true)
-    // Always flush to disk first so the commit reflects what's on screen.
-    setStatus({ kind: 'muted', text: 'Saving…' })
-    try {
-      const r = await fetch('/api/videos', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(videos),
-      })
-      const data = await r.json()
-      if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`)
-      setDirty(false)
-    } catch (err) {
-      setBusy(false)
-      setStatus({ kind: 'err', text: `Save failed: ${err.message}` })
-      return
-    }
+    // Only send covers still referenced by a video.
+    const used = new Set(videos.map((v) => v.cover))
+    const newCovers = Object.entries(pendingCovers)
+      .filter(([name]) => used.has(name))
+      .map(([filename, dataUrl]) => ({ filename, dataUrl }))
 
-    setStatus({ kind: 'muted', text: push ? 'Committing and pushing…' : 'Committing…' })
     try {
-      const r = await fetch('/api/commit', {
+      const r = await fetch('/api/publish', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: commitMessage, push }),
+        body: JSON.stringify({ password, videos, newCovers }),
       })
       const data = await r.json()
-      if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`)
-      if (!data.committed) {
-        setStatus({ kind: 'muted', text: data.message || 'Nothing to commit.' })
-      } else {
-        setStatus({
-          kind: 'ok',
-          text: data.pushed ? 'Committed and pushed.' : 'Committed. (Not pushed.)',
-        })
+      if (r.status === 401) {
+        logout()
+        throw new Error('Session expired — please unlock again.')
       }
+      if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`)
+      setDirty(false)
+      setStatus({
+        kind: 'ok',
+        text: `Published (${data.count} videos${
+          data.covers ? `, ${data.covers} new cover${data.covers > 1 ? 's' : ''}` : ''
+        }). Your site will update in about a minute.`,
+      })
     } catch (err) {
-      setStatus({ kind: 'err', text: `Commit failed: ${err.message}` })
+      setStatus({ kind: 'err', text: `Publish failed: ${err.message}` })
     } finally {
       setBusy(false)
     }
   }
 
   const reload = async () => {
-    if (dirty && !window.confirm('Discard unsaved changes and reload from disk?')) return
+    if (dirty && !window.confirm('Discard unpublished changes and reload the live list?')) return
     setStatus(null)
+    setPendingCovers({})
     try {
       const r = await fetch('/api/videos')
       const data = await r.json()
@@ -314,37 +329,22 @@ export default function Edit() {
       <div className={styles.toolbar}>
         <div className={styles.title}>
           <strong>Video editor</strong>
-          <span>Drag tiles to reorder · dev only</span>
+          <span>Drag tiles to reorder · changes go live when you publish</span>
         </div>
 
         <button className={styles.btn} onClick={reload} disabled={busy}>
           Reload
         </button>
+        <button className={`${styles.btn} ${styles.btnGhost}`} onClick={logout} disabled={busy}>
+          Lock
+        </button>
         <button
-          className={`${styles.btn} ${styles.btnGhost}`}
-          onClick={save}
+          className={`${styles.btn} ${styles.btnPrimary}`}
+          onClick={publish}
           disabled={busy || !dirty}
         >
-          {dirty ? 'Save' : 'Saved'}
+          {dirty ? 'Publish' : 'Published'}
         </button>
-
-        <div className={styles.commitRow}>
-          <input
-            className={styles.msgInput}
-            type="text"
-            value={commitMessage}
-            onChange={(e) => setCommitMessage(e.target.value)}
-            placeholder="Commit message"
-            aria-label="Commit message"
-          />
-          <label className={styles.checkbox}>
-            <input type="checkbox" checked={push} onChange={(e) => setPush(e.target.checked)} />
-            push
-          </label>
-          <button className={`${styles.btn} ${styles.btnPrimary}`} onClick={commit} disabled={busy}>
-            Save &amp; commit
-          </button>
-        </div>
       </div>
 
       {status && (
@@ -363,7 +363,7 @@ export default function Edit() {
       {!status && dirty && (
         <div className={`${styles.status} ${styles.statusMuted}`}>
           <span className={styles.dirtyDot} />
-          Unsaved changes.
+          Unpublished changes.
         </div>
       )}
 
@@ -401,7 +401,7 @@ export default function Edit() {
               >
                 {v.cover ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={`/covers/${v.cover}`} alt={v.name} />
+                  <img src={coverSrc(v.cover)} alt={v.name} />
                 ) : (
                   <div className={styles.tileMissing}>No cover</div>
                 )}
@@ -410,11 +410,7 @@ export default function Edit() {
 
                 <div className={styles.overlay}>
                   <div className={styles.overlayTop}>
-                    <button
-                      className={styles.iconBtn}
-                      onClick={() => openEdit(i)}
-                      title="Edit"
-                    >
+                    <button className={styles.iconBtn} onClick={() => openEdit(i)} title="Edit">
                       Edit
                     </button>
                     <button
@@ -457,7 +453,10 @@ export default function Edit() {
       )}
 
       {editingIndex !== null && (
-        <div className={styles.modalOverlay} onMouseDown={(e) => e.target === e.currentTarget && closeModal()}>
+        <div
+          className={styles.modalOverlay}
+          onMouseDown={(e) => e.target === e.currentTarget && closeModal()}
+        >
           <div className={styles.modal}>
             <h2>{editingIndex === 'new' ? 'Add video' : 'Edit video'}</h2>
 
@@ -473,7 +472,7 @@ export default function Edit() {
             </div>
 
             <div className={styles.field}>
-              <label>Slug (URL path)</label>
+              <label>Slug (the /path for this video)</label>
               <input
                 type="text"
                 value={draft.slug}
@@ -502,21 +501,21 @@ export default function Edit() {
               <div className={styles.coverRow}>
                 {draft.coverPreview ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img className={styles.coverPreview} src={draft.coverPreview} alt="New cover preview" />
+                  <img className={styles.coverPreview} src={draft.coverPreview} alt="New cover" />
                 ) : draft.cover ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img className={styles.coverPreview} src={`/covers/${draft.cover}`} alt="Current cover" />
+                  <img className={styles.coverPreview} src={coverSrc(draft.cover)} alt="Current cover" />
                 ) : (
                   <div className={`${styles.coverPreview} ${styles.coverPreviewEmpty}`}>No cover</div>
                 )}
                 <div>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => onCoverFile(e.target.files?.[0])}
-                  />
+                  <input type="file" accept="image/*" onChange={(e) => onCoverFile(e.target.files?.[0])} />
                   <div className={styles.hint} style={{ marginTop: '0.5em' }}>
-                    {draft.cover ? `Saves as /covers/${draft.cover}` : 'Pick an image to upload'}
+                    {draft.coverFile
+                      ? `Uploads as /covers/${draft.cover} when you publish`
+                      : draft.cover
+                      ? `Using /covers/${draft.cover}`
+                      : 'Pick an image to upload'}
                   </div>
                 </div>
               </div>
