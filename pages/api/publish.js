@@ -1,6 +1,6 @@
-// Publishes the work grid to GitHub in a single commit, after checking the
-// editor password. Committing to the production branch triggers a Vercel
-// redeploy, so changes go live automatically.
+// Publishes the work grid and/or client logos to GitHub in a single commit,
+// after checking the editor password. Committing to the production branch
+// triggers a Vercel redeploy, so changes go live automatically.
 //
 // Secrets live only in server-side environment variables (set in Vercel):
 //   GITHUB_TOKEN     fine-grained PAT with Contents: Read and write on the repo
@@ -17,8 +17,8 @@ const REPO = process.env.GITHUB_REPO || 'mcmsound2'
 const BRANCH = process.env.GITHUB_BRANCH || 'main'
 const API = 'https://api.github.com'
 
-// Covers are sent as base64; allow headroom (Vercel still caps the request at
-// ~4.5 MB on Hobby, so publish large covers one at a time).
+// Assets are sent as base64; allow headroom (Vercel still caps the request at
+// ~4.5 MB on Hobby, so publish large images a few at a time).
 export const config = { api: { bodyParser: { sizeLimit: '20mb' } } }
 
 function passwordMatches(given, expected) {
@@ -52,6 +52,53 @@ async function gh(token, path, options = {}) {
   return data
 }
 
+// Validate a list of items: each must have the given non-empty string fields,
+// and the value of `uniqueField` must be unique across the list.
+function validateList(label, list, fields, uniqueField) {
+  if (!Array.isArray(list) || list.length === 0) {
+    return { error: `No ${label} to publish.` }
+  }
+  const seen = new Set()
+  for (const item of list) {
+    for (const f of fields) {
+      if (typeof item?.[f] !== 'string' || !item[f].trim()) {
+        return { error: `A ${label} entry is missing "${f}".` }
+      }
+    }
+    const key = item[uniqueField]
+    if (seen.has(key)) return { error: `Duplicate ${uniqueField} "${key}" in ${label}.` }
+    seen.add(key)
+  }
+  return { ok: true }
+}
+
+// Turn a list of { filename, dataUrl } into tree blob entries under `dir`.
+async function blobsForAssets(token, assets, dir) {
+  const items = []
+  for (const a of assets) {
+    const safe = String(a.filename || '')
+      .replace(/^.*[\\/]/, '')
+      .replace(/[^a-zA-Z0-9._-]/g, '-')
+    const m = /^data:image\/[a-zA-Z0-9.+-]+;base64,(.+)$/.exec(a.dataUrl || '')
+    if (!safe || !m) throw new Error(`Invalid image "${a.filename}".`)
+    const blob = await gh(token, `/repos/${OWNER}/${REPO}/git/blobs`, {
+      method: 'POST',
+      body: JSON.stringify({ content: m[1], encoding: 'base64' }),
+    })
+    items.push({ path: `${dir}/${safe}`, mode: '100644', type: 'blob', sha: blob.sha })
+  }
+  return items
+}
+
+async function blobForJson(token, obj) {
+  const json = JSON.stringify(obj, null, 4) + '\n'
+  const blob = await gh(token, `/repos/${OWNER}/${REPO}/git/blobs`, {
+    method: 'POST',
+    body: JSON.stringify({ content: json, encoding: 'utf-8' }),
+  })
+  return blob.sha
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST')
@@ -66,41 +113,46 @@ export default async function handler(req, res) {
     })
   }
 
-  const { password: given, videos, newCovers, verify } = req.body || {}
+  const { password: given, videos, newCovers, clients, newClientLogos, verify } = req.body || {}
 
   if (!passwordMatches(given || '', password)) {
     await new Promise((r) => setTimeout(r, 600)) // throttle guesses a little
     return res.status(401).json({ error: 'Incorrect password.' })
   }
 
-  // The login screen only needs to know the password is right.
   if (verify) {
     return res.status(200).json({ ok: true })
   }
 
-  // ---- Validate the payload ----
-  if (!Array.isArray(videos) || videos.length === 0) {
-    return res.status(400).json({ error: 'No videos to publish.' })
+  const doVideos = videos !== undefined && videos !== null
+  const doClients = clients !== undefined && clients !== null
+  if (!doVideos && !doClients) {
+    return res.status(400).json({ error: 'Nothing to publish.' })
   }
-  const slugs = new Set()
-  for (const v of videos) {
-    for (const f of ['slug', 'name', 'cover', 'source']) {
-      if (typeof v?.[f] !== 'string' || !v[f].trim()) {
-        return res.status(400).json({ error: `A video is missing "${f}".` })
-      }
-    }
-    if (slugs.has(v.slug)) return res.status(400).json({ error: `Duplicate slug "${v.slug}".` })
-    slugs.add(v.slug)
+
+  // ---- Validate ----
+  let cleanVideos = null
+  if (doVideos) {
+    const v = validateList('videos', videos, ['slug', 'name', 'cover', 'source'], 'slug')
+    if (v.error) return res.status(400).json({ error: v.error })
+    cleanVideos = videos.map(({ slug, name, cover, source }) => ({ slug, name, cover, source }))
   }
-  const clean = videos.map(({ slug, name, cover, source }) => ({ slug, name, cover, source }))
+
+  let cleanClients = null
+  if (doClients) {
+    const c = validateList('clients', clients, ['name', 'logo'], 'name')
+    if (c.error) return res.status(400).json({ error: c.error })
+    cleanClients = clients.map(({ name, logo }) => ({ name, logo }))
+  }
 
   const covers = Array.isArray(newCovers) ? newCovers : []
-  if (covers.length > 10) {
-    return res.status(400).json({ error: 'Too many new covers in one publish.' })
+  const logos = Array.isArray(newClientLogos) ? newClientLogos : []
+  if (covers.length + logos.length > 20) {
+    return res.status(400).json({ error: 'Too many new images in one publish.' })
   }
 
   try {
-    // 1. Current tip of the branch and its tree.
+    // Current tip of the branch and its tree.
     const ref = await gh(token, `/repos/${OWNER}/${REPO}/git/ref/heads/${BRANCH}`)
     const latestSha = ref.object.sha
     const latestCommit = await gh(token, `/repos/${OWNER}/${REPO}/git/commits/${latestSha}`)
@@ -108,44 +160,44 @@ export default async function handler(req, res) {
 
     const treeItems = []
 
-    // 2. One blob per new cover image.
-    for (const c of covers) {
-      const safe = String(c.filename || '')
-        .replace(/^.*[\\/]/, '')
-        .replace(/[^a-zA-Z0-9._-]/g, '-')
-      const m = /^data:image\/[a-zA-Z0-9.+-]+;base64,(.+)$/.exec(c.dataUrl || '')
-      if (!safe || !m) {
-        return res.status(400).json({ error: `Invalid cover image "${c.filename}".` })
-      }
-      const blob = await gh(token, `/repos/${OWNER}/${REPO}/git/blobs`, {
-        method: 'POST',
-        body: JSON.stringify({ content: m[1], encoding: 'base64' }),
+    // New image blobs.
+    treeItems.push(...(await blobsForAssets(token, covers, 'public/covers')))
+    treeItems.push(...(await blobsForAssets(token, logos, 'public/clients')))
+
+    // Data files.
+    if (doVideos) {
+      treeItems.push({
+        path: 'data/videos.json',
+        mode: '100644',
+        type: 'blob',
+        sha: await blobForJson(token, cleanVideos),
       })
-      treeItems.push({ path: `public/covers/${safe}`, mode: '100644', type: 'blob', sha: blob.sha })
+    }
+    if (doClients) {
+      treeItems.push({
+        path: 'data/clients.json',
+        mode: '100644',
+        type: 'blob',
+        sha: await blobForJson(token, cleanClients),
+      })
     }
 
-    // 3. Blob for videos.json (4-space indent + trailing newline to match style).
-    const videosJson = JSON.stringify(clean, null, 4) + '\n'
-    const videosBlob = await gh(token, `/repos/${OWNER}/${REPO}/git/blobs`, {
-      method: 'POST',
-      body: JSON.stringify({ content: videosJson, encoding: 'utf-8' }),
-    })
-    treeItems.push({ path: 'data/videos.json', mode: '100644', type: 'blob', sha: videosBlob.sha })
-
-    // 4. New tree on top of the current one.
+    // New tree, commit, and move the branch.
     const tree = await gh(token, `/repos/${OWNER}/${REPO}/git/trees`, {
       method: 'POST',
       body: JSON.stringify({ base_tree: baseTree, tree: treeItems }),
     })
 
-    // 5. Commit it.
-    const message = `Update videos via editor (${clean.length} videos)`
+    const parts = []
+    if (doVideos) parts.push(`${cleanVideos.length} videos`)
+    if (doClients) parts.push(`${cleanClients.length} clients`)
+    const message = `Update ${parts.join(' and ')} via editor`
+
     const commit = await gh(token, `/repos/${OWNER}/${REPO}/git/commits`, {
       method: 'POST',
       body: JSON.stringify({ message, tree: tree.sha, parents: [latestSha] }),
     })
 
-    // 6. Move the branch to the new commit.
     await gh(token, `/repos/${OWNER}/${REPO}/git/refs/heads/${BRANCH}`, {
       method: 'PATCH',
       body: JSON.stringify({ sha: commit.sha }),
@@ -154,8 +206,9 @@ export default async function handler(req, res) {
     return res.status(200).json({
       ok: true,
       commit: commit.sha.slice(0, 7),
-      count: clean.length,
-      covers: covers.length,
+      videos: doVideos ? cleanVideos.length : null,
+      clients: doClients ? cleanClients.length : null,
+      images: covers.length + logos.length,
     })
   } catch (err) {
     return res.status(500).json({ error: err.message || 'Publish failed.' })
